@@ -1,0 +1,53 @@
+# Private assessment materials and datasets
+/assessment/
+/data/*
+!/data/README.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# React / Vite / Node.js
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Generated databases and results
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/outputs/
+/artifacts/
+/answers.json
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
