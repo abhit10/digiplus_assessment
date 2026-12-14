@@ -183,3 +183,11 @@ npm --prefix frontend audit
 ```
 
 The implementation targets this 480-cell, 48-hour feed. It deliberately leaves out continuous streaming beyond EOF, geographic mapping, automatic playback, authentication, cloud deployment and external alerting. The console requests up to 100 incidents and 100 suspect runs, enough for this feed. The API supports pagination for larger result sets.
+
+## Public synthetic demo on Render
+
+Create a Blueprint from main using render.yaml in the repository root, or create one Free Python web service named cellwatch-demo. Leave Root Directory blank. Set PYTHON_VERSION to 3.14.1 and NODE_VERSION to 22.20.0. Use `sh build.sh`, `sh start.sh` and health check `/healthz`. Render supplies PORT and RENDER_EXTERNAL_HOSTNAME. No disk or secrets are needed.
+
+The build labels the React dashboard as synthetic. Each start generates 36 simulated cells in a temporary directory and processes them into isolated SQLite reports under outputs/demo. Restarting recreates both reports on ephemeral storage. The public API reads only these reports. Never upload private inputs or local results. The assessment answers above refer to the private local run.
+
+Open the assigned HTTPS address and check /healthz and /api/comparison. Compare the two versions, inspect incidents and open Sleeping cells for three simulated examples. A sleeping free instance may take time to wake.

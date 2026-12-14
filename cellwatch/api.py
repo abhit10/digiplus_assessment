@@ -1,6 +1,7 @@
 """Local read-only API. One connection per request, no cross-thread sharing."""
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,13 +17,18 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .ingest import SLOTS
 
 ROOT = Path(__file__).resolve().parent.parent
-DATABASE = ROOT / "outputs/baseline.db"
-UPDATED = ROOT / "outputs/change.db"
+DEMO = os.getenv("CELLWATCH_DEMO") == "1" or bool(os.getenv("RENDER"))
+STORE = ROOT / ("outputs/demo" if DEMO else "outputs")
+DATABASE = STORE / "baseline.db"
+UPDATED = STORE / "change.db"
+HOSTS = ["127.0.0.1", "localhost", "testserver"]
+if DEMO and os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+    HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 Version = Literal["baseline", "updated"]
 UI = ROOT / "frontend/dist"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
-    TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+    TrustedHostMiddleware, allowed_hosts=HOSTS
 )
 
 
@@ -144,6 +150,16 @@ def report(version: Version = "baseline"):
         if row is None:
             raise HTTPException(503, "Incomplete run")
         return json.loads(row[0]), json.loads(row[1])
+
+
+@app.get("/healthz")
+def health():
+    report()
+    if DEMO:
+        report("updated")
+    if not (UI / "index.html").is_file():
+        raise HTTPException(503, "Dashboard unavailable")
+    return {"ready": True}
 
 
 @app.get("/api/ready")

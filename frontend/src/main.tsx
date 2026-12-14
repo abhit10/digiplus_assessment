@@ -143,7 +143,7 @@ function Dashboard({
       <main className="wrap">
         <div className="heading">
           <div>
-            <div className="eyebrow">NETWORK OPERATIONS</div>
+            <div className="eyebrow">{import.meta.env.VITE_DEMO === "1" ? "SYNTHETIC DEMO / SIMULATED DATA" : "NETWORK OPERATIONS"}</div>
             <h1>
               {
                 [
