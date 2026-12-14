@@ -81,7 +81,7 @@ def test_security(client):
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
     for path in [
         "/data/kpi_5min.csv",
-        "/assessment/MASTER_PROMPT.md",
+        "/assessment/private.md",
         "/outputs/baseline.db",
         "/.git/config",
     ]:

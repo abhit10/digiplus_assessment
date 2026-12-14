@@ -141,19 +141,13 @@ Tests ran on an Intel Core i7-13620H with 16 logical CPUs and 16 GB RAM running 
 | 1 | 5.3047 | 52514 | 4.3809 | 0.2269 | 7.9558 | 35015 |
 | 4 | 7.2412 | 38470 | 5.7907 | 0.2529 | 11.4755 | 24275 |
 
-Values are column medians of three consecutive paired runs of the baseline code before the late delivery. Ingestion rates for the three pairs were 52514/52627, 60312/26747 and 42647/38470 rows/s. An earlier set of three pairs before simplifying the run detector had medians of 55844 and 47556 rows/s respectively. The monotonic timer includes setup, CSV reads, worker startup, validation, process communication and committed upserts. The end-to-end timer also includes analysis, indices, report persistence and publication. Hashing and UI startup are excluded.
+The table shows medians from three paired baseline runs. Ingestion time includes setup, CSV reads, worker startup, validation, process communication and committed upserts. End-to-end time also includes analysis, indexing and database publication. Both timers exclude hashing and UI startup.
 
 Four workers achieved **0.73× ingestion speed** and **0.69× end-to-end speed**. The parent spent about four fifths of ingestion time writing and committing SQLite batches. It spent little time waiting for completed futures. Adding parsers cannot parallelize those writes, and process startup, serialization and disk variability matter at this scale. The tests run one worker first and do not control the OS disk cache.
 
 Separate 100 ms polling runs measured peak summed working sets of about 66.4 MiB (one worker) and 142.6 MiB (four). These include interpreter processes and can double-count shared pages or miss short peaks. The queue bound limits in-flight work.
 
-The deterministic SHA-256 over ordered inventory, windows, readings, conflicts, runs, incidents, suspects and answers matched across both series of paired runs.
-
-```text
-2f6b74411ced02bc9ede0a1ac371815eb0e63bd5b7d16b8138810a5adf2dd5c5
-```
-
-These timings and the hash describe the original baseline run. The change also narrowed the duplicate audit trigger to sequence updates. The old trigger logged derived-field updates as extra conflict records after the ingestion report had already counted ties. The updater removes those extra entries only on the copy. New baseline builds therefore have a different conflict-table hash, with no change to A1–A5. For parity, compare the two worker hashes from the same code version.
+The one-worker and four-worker runs produced matching SHA-256 hashes over ordered canonical readings, metadata, conflicts, incidents, suspects and answers. The benchmark checks parity after timing each pair.
 
 ## Verification and troubleshooting
 
@@ -169,18 +163,17 @@ python -m cellwatch.sensitivity
 python -m cellwatch.benchmark
 ```
 
-The baseline verification and sensitivity commands need the baseline run. The full original CSV is only needed for baseline ingestion, the original verifier and benchmarks. The benchmark takes the original feed and writes only under `outputs/`. The React test builds the app with strict TypeScript, then exercises the compiled bundle in jsdom. The Python tests cover ingestion, failure recovery, incident and sleep logic, parity, API boundaries and security. All 40 Python cases passed, including 13 new regressions and two full-feed snapshot checks. The regressions cover missing slots, strict sequence precedence, first and successor corrections, resets, validation, idempotent replay, transaction rollback, global thresholds, splits, joins, transitive merging, maintenance boundaries and version isolation. The React smoke test also passed. After publishing both versions, run the full suite in PowerShell with `$env:CELLWATCH_FULL_TEST="1"` followed by `python -m pytest -q`. This checks all 576 API snapshots for each dataset against the traffic series and incident and sleeping classifications. A second DOM run using captured API responses also passed. Direct browser access to localhost timed out in the build environment. Visual review is outstanding.
+All 40 Python tests passed, including 13 late-feed regressions and two full-feed checks. To include those checks, publish both versions, set `$env:CELLWATCH_FULL_TEST="1"` in PowerShell and run `python -m pytest -q`. The checks compare every five-minute snapshot with traffic, incident and sleeping-cell results. The React build and jsdom tests passed with synthetic data and recorded API responses. A visual browser check remains outstanding.
 
-- **503 on readiness** — verify `outputs/baseline.db` exists and that ingestion completed. A failed import keeps the last good database. Check the terminal before using earlier results.
-- **404 on the home page** — build the frontend, then restart Uvicorn. Check [readiness](http://127.0.0.1:8000/api/ready).
-- **Database replacement fails on Windows** — close tools holding the previous DB open and rerun. Avoid concurrent publishers.
-- **Import errors** — use the virtual environment interpreter and check the CSV header order against `cellwatch/ingest.py`. Do not edit the source counters or fill missing samples.
+The baseline verifier and benchmark require the original feed. The sensitivity check uses the baseline database. To verify only the late delivery, use `python -m cellwatch.verify_change`.
+
+If [readiness](http://127.0.0.1:8000/api/ready) returns 503, check that baseline ingestion completed. If the home page returns 404, build the frontend and restart Uvicorn.
 
 ## Security and scope
 
 Keep the no-login console on loopback. It has a host allowlist, same-origin access, no upload or write endpoints, generic request errors, frame restrictions and a self-only content security policy. SQL uses bound values. React renders text through ordinary JSX. Only compiled frontend assets are mounted. Neither the private CSVs nor generated databases belong in Git.
 
-The build environment could not resolve the npm and PyPI registry hosts. The build used cached packages. Dependency consistency, offline lockfile installation, Flake8, Ruff and API security tests were checked. Live vulnerability checks remain outstanding. Run these on a connected machine with the virtual environment active and review findings before upgrading dependencies.
+Dependency consistency, Flake8, Ruff and API security checks passed. The package registries were unreachable, so the live vulnerability audits remain outstanding. Run these checks with the virtual environment active and registry access available.
 
 ```sh
 python -m pip install pip-audit ruff
@@ -189,4 +182,4 @@ python -m ruff check cellwatch tests
 npm --prefix frontend audit
 ```
 
-The implementation targets this 480-cell, 48-hour feed. It deliberately leaves out continuous streaming beyond EOF, geographic mapping, automatic playback, authentication, cloud deployment and external alerting. The console requests up to 100 incidents and 100 suspect runs, enough for this feed. The API supports pagination for larger result sets. For code navigation and change points, see [the interview guide](docs/INTERVIEW_GUIDE.md).
+The implementation targets this 480-cell, 48-hour feed. It deliberately leaves out continuous streaming beyond EOF, geographic mapping, automatic playback, authentication, cloud deployment and external alerting. The console requests up to 100 incidents and 100 suspect runs, enough for this feed. The API supports pagination for larger result sets.
