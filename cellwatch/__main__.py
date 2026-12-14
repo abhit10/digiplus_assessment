@@ -9,8 +9,10 @@ from time import perf_counter
 from .analysis import Thresholds, analyze
 from .ingest import ingest
 
+DEFAULT_LIMITS = Thresholds()
 
-def run(data, path, workers, batch, limits=Thresholds()):
+
+def run(data, path, workers, batch, limits=DEFAULT_LIMITS, expected_rows=None):
     if path.suffix not in {".db", ".sqlite", ".sqlite3"}:
         raise ValueError("Choose a SQLite output filename")
     if path.exists():
@@ -32,9 +34,13 @@ def run(data, path, workers, batch, limits=Thresholds()):
             db.execute("PRAGMA cache_size=-8192")
             stats = ingest(db, data, workers, batch)
             elapsed = perf_counter() - start
-            print("A1", stats["canonical"], flush=True)
             if stats["rejected"]:
                 raise ValueError(f"Rejected rows, database not published: {stats}")
+            if expected_rows is not None and stats["raw"] != expected_rows:
+                raise ValueError(
+                    f"Expected {expected_rows} input rows, received {stats['raw']}"
+                )
+            print("A1", stats["canonical"], flush=True)
             answers = analyze(db, stats, limits)
             stats.update(
                 batch=batch,
@@ -59,6 +65,11 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--db", type=Path, default=Path("outputs/baseline.db"))
     parser.add_argument("--workers", type=int, choices=range(1, 17), default=4)
+    parser.add_argument(
+        "--expected-rows",
+        type=int,
+        help="Require this many raw records before publishing",
+    )
     parser.add_argument("--batch", type=int, default=2000)
     parser.add_argument("--min-slots", type=int, default=6)
     parser.add_argument("--baseline-gb", type=float, default=1)
@@ -78,9 +89,15 @@ def main():
         args.workers,
         args.batch,
         Thresholds(args.min_slots, round(args.baseline_gb * 1e9), args.coverage),
+        args.expected_rows,
     )
     result = json.dumps(answers, indent=2)
-    Path("answers.json").write_text(result + "\n", encoding="utf8")
+    destination = (
+        Path("answers.json")
+        if args.db == Path("outputs/baseline.db")
+        else args.db.with_suffix(".answers.json")
+    )
+    destination.write_text(result + "\n", encoding="utf8")
     print(result)
     print(
         json.dumps(

@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import dataclass
-from itertools import groupby
 
 from .ingest import DAY, SLOTS
 
@@ -29,11 +28,16 @@ def deltas(rows):
 
 
 def consecutive(indices):
-    for _, group in groupby(enumerate(indices), key=lambda x: x[1] - x[0]):
-        start = last = next(group)[1]
-        for _, last in group:
-            pass
-        yield start, last + 1
+    """Convert sorted slot indices to half-open ranges in a single pass."""
+    start = end = None
+    for index in indices:
+        if index != end:
+            if start is not None:
+                yield start, end
+            start = index
+        end = index + 1
+    if start is not None:
+        yield start, end
 
 
 def merge(runs):
@@ -104,7 +108,9 @@ def sleeping(series, retired, windows, limits):
 def analyze(db, stats, limits):
     db.executescript("""
     CREATE TABLE runs(site TEXT,cell TEXT,start INTEGER,end INTEGER);
+    CREATE INDEX site_runs ON runs(site,start,cell);
     CREATE TABLE incidents(site TEXT,start INTEGER,end INTEGER,ticket TEXT,runs TEXT);
+    CREATE INDEX site_incidents ON incidents(site,start);
     CREATE TABLE suspects(cell TEXT,start INTEGER,end INTEGER,baseline INTEGER,
         observed INTEGER,coverage REAL,availability INTEGER,peak_rrc INTEGER,
         calls INTEGER,mean_prb REAL,PRIMARY KEY(cell,start));

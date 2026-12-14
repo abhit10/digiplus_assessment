@@ -32,6 +32,7 @@ coverage/
 /outputs/
 /artifacts/
 /answers.json
+*.answers.json
 
 # Secrets and local configuration
 .env

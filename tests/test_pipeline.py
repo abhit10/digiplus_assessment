@@ -139,3 +139,52 @@ def test_sleep_requires_normal_demand_and_complete_observations():
     for i in range(10):
         series[i]["volume"] = 0
     assert not check()
+
+
+def test_rejects_short_feed_and_unrelated_db(feed):
+    path = feed / "output.db"
+    with pytest.raises(ValueError, match="Expected 9"):
+        run(feed, path, 1, 4, expected_rows=9)
+    assert not path.exists()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE important(name TEXT)")
+    with pytest.raises(ValueError, match="unrelated"):
+        run(feed, path, 1, 4)
+
+
+def test_late_correction_changes_next_interval(feed):
+    write(
+        feed,
+        "kpi_5min",
+        [
+            kpi(1, 0, 100),
+            kpi(2, 1, 300),
+            kpi(3, 2, 250),
+            kpi(4, 24, 270),
+            kpi(5, 1, 200),
+        ],
+    )
+    path = feed / "correction.db"
+    answer, stats = run(feed, path, 2, 1)
+    assert stats["resets"] == 0 and stats["bytes"] == 170
+    assert answer["A1"] == 4 and stats["duplicates"] == 1
+    assert run(feed, path, 1, 4)[0] == answer
+
+
+def test_unexpected_reading_after_retirement(feed):
+    write(feed, "kpi_5min", [kpi(1, 4, 50, cell="AA-2")])
+    answer, stats = run(feed, feed / "retired.db", 1, 5)
+    assert answer["A1"] == 1
+    assert stats["after_retirement"] == 1 and stats["retired_silence"] == 571
+
+
+def test_bad_metadata_and_large_record(feed):
+    write(
+        feed, "maintenance", [["T", "AA", "A", "2026-12-08 00:00", "2026-12-07 23:59"]]
+    )
+    with pytest.raises(ValueError, match="maintenance"):
+        run(feed, feed / "bad.db", 1, 1)
+    write(feed, "maintenance", [])
+    write(feed, "kpi_5min", [["A" * 2048]])
+    with pytest.raises(ValueError, match="Oversized"):
+        run(feed, feed / "bad.db", 1, 1)

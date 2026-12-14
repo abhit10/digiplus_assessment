@@ -9,6 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from itertools import batched
 from multiprocessing import get_context
+from time import perf_counter
 
 START = datetime(2026, 12, 7, tzinfo=UTC)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -177,12 +178,19 @@ def ingest(db, directory, workers, size):
     accepted = 0
     pending = deque()
 
+    write_seconds = wait_seconds = 0.0
+
     def write_next():
+        nonlocal write_seconds, wait_seconds
+        before = perf_counter()
         pid, valid, rejected = pending.popleft().result()
+        wait_seconds += perf_counter() - before
         pids.add(pid)
         errors.update(rejected)
+        before = perf_counter()
         with db:
             db.executemany(UPSERT, valid)
+        write_seconds += perf_counter() - before
         return len(valid)
 
     with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
@@ -194,11 +202,13 @@ def ingest(db, directory, workers, size):
             accepted += write_next()
     canonical = db.execute("SELECT count(*) FROM readings").fetchone()[0]
     if not canonical:
-        raise ValueError("No valid readings")
+        raise ValueError(f"No valid readings. Rejections by reason: {dict(errors)}")
     ties, changed = db.execute(
         "SELECT count(*),coalesce(sum(changed),0) FROM conflicts"
     ).fetchone()
     return dict(
+        write_seconds=round(write_seconds, 4),
+        wait_seconds=round(wait_seconds, 4),
         raw=accepted + errors.total(),
         accepted=accepted,
         rejected=errors.total(),
