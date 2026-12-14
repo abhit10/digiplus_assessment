@@ -14,6 +14,9 @@
 | `cellwatch/__main__.py` | CLI bounds, temporary database, final replacement, separate answer files |
 | `cellwatch/ingest.py` | Batch queue, spawned parsers, vendor conversion, conditional upsert and tie trigger |
 | `cellwatch/analysis.py` | Previous observed counter, consecutive runs, site sweep, window containment and sleeping criteria |
+| `cellwatch/change.py` | Read-only backup, strict sequence comparisons, changed cells and transaction scope |
+| `cellwatch/verify_change.py` | Independent SQL ranking of the database plus late delivery |
+| `frontend/src/Comparison.tsx` | Version selector, before/after metrics and affected inventory |
 | `cellwatch/verify.py` | Independent CSV replay using SQL window functions and vendor profiles |
 | `cellwatch/benchmark.py` | Monotonic wall time, observed process counts, ordered result hash |
 | `cellwatch/sensitivity.py` | Run alternative thresholds on the same canonical rows |
@@ -35,6 +38,8 @@
 
 **Why can four workers lose?** Parsing overlaps with writes. The measured parent wait time is small while SQLite work dominates. A larger batch can reduce transaction overhead at the cost of memory and latency. Measure before claiming an improvement.
 
-**How would you handle a live change?** Preserve the baseline and translate the exact request into a failing boundary test. Edit the smallest affected rule, such as `deltas`, `planned` or the run length condition in `analyze`. Run the full test suite and write to a distinct database with `--db outputs/change.db`. Explain any changed totals. Update the independent calculation only when its assumptions need to change.
+**How would you handle a live change?** Preserve the baseline and translate the exact request into a failing boundary test. Edit the smallest affected rule, such as `deltas`, `planned` or the run length condition in `rebuild`. Run the full test suite and write to a distinct experiment database with `--db outputs/experiment.db`. Explain any changed totals. Update the independent calculation only when its assumptions need to change.
 
 **How would you change the sleeping threshold?** Use `--min-slots`, `--baseline-gb` or `--coverage` with a separate output database. Check for quiet sectors, missing baseline intervals and work windows. The SQL verifier describes the default baseline rules.
+
+**What changed for A6 and A7?** Start with the original canonical database and apply `python -m cellwatch.change --min-down 3`. Counter deltas depend on previous readings within a cell, so only 29 histories need repair. The 15-minute incident threshold applies to the entire network. Every sector must therefore be checked even if it received no buffered rows. `python -m cellwatch.verify_change` checks both answers without opening the original feed.

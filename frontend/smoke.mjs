@@ -87,9 +87,22 @@ const synthetic = {
     { slot: 360, volume: 0, avail: 300, gap: 0, reset: 0, prb: 0 },
   ],
 };
-const data = process.env.CELLWATCH_TEST_DATA
+const versions = process.env.CELLWATCH_TEST_DATA
   ? JSON.parse(readFileSync(process.env.CELLWATCH_TEST_DATA, "utf8"))
-  : synthetic;
+  : {
+      comparison: {
+        baseline: { traffic: "1.00", unplanned: 2, threshold: 2 },
+        updated: { traffic: "1.23", unplanned: 0, threshold: 3 },
+        late: { processed: 2, inserted: 1, replaced: 1, ignored: 0, rejected: 0,
+                cells: ["AA-1"], sites: ["AA"] },
+      },
+      updated: synthetic,
+      baseline: {
+        ...synthetic,
+        summary: { ...synthetic.summary, A2: "1.00", A3: 2 },
+      },
+    };
+const data = versions.updated;
 const get = (selector) => document.querySelector(selector);
 const all = (selector) => Array.from(document.querySelectorAll(selector));
 async function until(check) {
@@ -118,7 +131,11 @@ test("navigate the built dashboard, filter events and inspect evidence", async (
   });
   window.scrollTo = () => {};
   globalThis.fetch = async (route) => {
-    const body = data[route.slice(5)];
+    const url = new URL(route, "http://localhost");
+    const version = url.searchParams.get("version");
+    url.searchParams.delete("version");
+    const key = url.pathname.slice(5) + url.search;
+    const body = key === "comparison" ? versions.comparison : versions[version]?.[key];
     return new Response(JSON.stringify(body), { status: body ? 200 : 404 });
   };
   const entry = document
@@ -127,6 +144,13 @@ test("navigate the built dashboard, filter events and inspect evidence", async (
   await import("./dist" + entry);
   await until(() => get(".incidents"));
   assert.equal(all(".metric").length, 4);
+  assert.ok(get(".changes").textContent.includes(versions.comparison.late.processed + " late rows"));
+  assert.equal(get(".versions [aria-pressed=true]").textContent,"Updated");
+  all(".versions button")[0].click();
+  await until(() => get(".metric b")?.textContent.replaceAll(",", "").includes(versions.baseline.summary.A2));
+  assert.equal(all(".metric b")[2].textContent.trim(),String(versions.baseline.summary.A3));
+  all(".versions button")[1].click();
+  await until(() => get(".metric b")?.textContent.replaceAll(",", "").includes(data.summary.A2));
   const graph = get(".traffic svg[tabindex]");
   graph.focus();
   graph.dispatchEvent(
@@ -137,7 +161,7 @@ test("navigate the built dashboard, filter events and inspect evidence", async (
     all(".outage-bars rect").length,
     data.traffic.filter((sample) => sample.down > 0).length,
   );
-  all(".tabs button")[2].click();
+  all(".incidents .tabs button")[2].click();
   await until(
     () => all("tbody .click").length === Math.min(7, data.diagnostics.planned),
   );
@@ -164,6 +188,9 @@ test("navigate the built dashboard, filter events and inspect evidence", async (
       all(".sector").length ===
       data["snapshot?slot=361"].filter((s) => s.state === "Sleeping").length,
   );
+  all(".versions button")[0].click();
+  await until(() => get(".versions [aria-pressed=true]")?.textContent === "Baseline" &&
+    get("input[type=range]")?.value === "361" && get(".maplayout"));
   all("nav button")[3].click();
   await until(() => get(".diagnostics"));
   assert.ok(!get(".diagnostics").textContent.includes("NaN"));

@@ -15,11 +15,13 @@ from cellwatch.ingest import SLOTS
     os.environ.get("CELLWATCH_FULL_TEST") != "1",
     reason="Set CELLWATCH_FULL_TEST=1 after publishing the baseline",
 )
-def test_every_snapshot():
+@pytest.mark.parametrize("version", ["baseline", "updated"])
+def test_every_snapshot(version):
     with TestClient(app) as client:
 
         def get(path):
-            response = client.get("/api/" + path)
+            separator = "&" if "?" in path else "?"
+            response = client.get("/api/" + path + separator + "version=" + version)
             assert response.status_code == 200, path
             return response.json()
 
@@ -27,7 +29,12 @@ def test_every_snapshot():
         suspects = get("suspects")
         events = get("incidents")
         traffic = get("traffic")
-        assert get("summary") == json.loads((ROOT / "answers.json").read_text())
+        summary = get("summary")
+        if version == "baseline":
+            assert summary == json.loads((ROOT / "answers.json").read_text())
+        else:
+            saved = json.loads((ROOT / "outputs/change.answers.json").read_text())
+            assert saved == {"A6": summary["A2"], "A7": summary["A3"]}
         assert len(traffic) == SLOTS
         assert sum(p["volume"] for p in traffic) == stats["bytes"]
         states = Counter()

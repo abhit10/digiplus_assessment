@@ -21,7 +21,9 @@ def deltas(rows):
         volume = (
             0
             if previous is None
-            else row["total"] if reset else row["total"] - previous["total"]
+            else row["total"]
+            if reset
+            else row["total"] - previous["total"]
         )
         yield row["slot"], dict(row, volume=volume, reset=int(reset), gap=int(gap))
         previous = row
@@ -105,7 +107,7 @@ def sleeping(series, retired, windows, limits):
         )
 
 
-def analyze(db, stats, limits):
+def analyze(db, stats, limits, min_down=2):
     db.executescript("""
     CREATE TABLE runs(site TEXT,cell TEXT,start INTEGER,end INTEGER);
     CREATE INDEX site_runs ON runs(site,start,cell);
@@ -116,6 +118,17 @@ def analyze(db, stats, limits):
         calls INTEGER,mean_prb REAL,PRIMARY KEY(cell,start));
     CREATE TABLE report(summary TEXT,diagnostics TEXT);
     """)
+    db.execute("CREATE INDEX timeline ON readings(slot,cell)")
+    return rebuild(db, stats, limits, min_down)
+
+
+def rebuild(db, stats, limits, min_down, affected=None):
+    """Refresh site events globally and repair counters only for changed cells."""
+    if not 1 <= min_down <= SLOTS:
+        raise ValueError("Invalid outage threshold")
+    db.execute("DELETE FROM runs")
+    db.execute("DELETE FROM incidents")
+    db.execute("DELETE FROM suspects")
     missing = retired_slots = unexpected = 0
     for (site,) in db.execute("SELECT DISTINCT site FROM cells ORDER BY site"):
         windows = db.execute(
@@ -125,28 +138,29 @@ def analyze(db, stats, limits):
             "SELECT cell,retired FROM cells WHERE site=? ORDER BY cell", (site,)
         ):
             end = SLOTS if end is None else end
-            series = dict(
-                deltas(
-                    db.execute(
-                        "SELECT * FROM readings WHERE cell=? ORDER BY slot", (cell,)
-                    )
-                )
+            history = db.execute(
+                "SELECT * FROM readings WHERE cell=? ORDER BY slot", (cell,)
+            )
+            repair = affected is None or cell in affected
+            series = (
+                dict(deltas(history)) if repair else {r["slot"]: r for r in history}
             )
             late = sum(i >= end for i in series)
             unexpected += late
             missing += end - len(series) + late
             retired_slots += SLOTS - end - late
-            db.executemany(
-                "UPDATE readings SET volume=?,reset=?,gap=? WHERE cell=? AND slot=?",
-                (
-                    (r["volume"], r["reset"], r["gap"], cell, i)
-                    for i, r in series.items()
-                ),
-            )
+            if repair:
+                db.executemany(
+                    "UPDATE readings SET volume=?,reset=?,gap=? WHERE cell=? AND slot=?",
+                    (
+                        (r["volume"], r["reset"], r["gap"], cell, i)
+                        for i, r in series.items()
+                    ),
+                )
             down = (i for i, r in series.items() if r["avail"] == 0)
             db.executemany(
                 "INSERT INTO runs VALUES(?,?,?,?)",
-                ((site, cell, a, b) for a, b in consecutive(down) if b - a >= 2),
+                ((site, cell, a, b) for a, b in consecutive(down) if b - a >= min_down),
             )
             db.executemany(
                 "INSERT INTO suspects VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -166,8 +180,8 @@ def analyze(db, stats, limits):
                     json.dumps(event["runs"]),
                 ),
             )
-        db.commit()
-    db.execute("CREATE INDEX timeline ON readings(slot,cell)")
+        if affected is None:
+            db.commit()
     volume, prb, resets, gaps, nulls = db.execute(
         """
         SELECT sum(volume),avg(prb),sum(reset),sum(gap),sum(prb IS NULL) FROM readings"""
@@ -179,6 +193,7 @@ def analyze(db, stats, limits):
         r[0] for r in db.execute("SELECT DISTINCT cell FROM suspects ORDER BY cell")
     ]
     stats.update(
+        min_down=min_down,
         bytes=volume,
         missing=missing,
         retired_silence=retired_slots,
@@ -192,7 +207,7 @@ def analyze(db, stats, limits):
     )
     return dict(
         A1=stats["canonical"],
-        A2=f"{volume/1e9:.2f}",
+        A2=f"{volume / 1e9:.2f}",
         A3=incidents - planned_count,
         A4=f"{prb:.2f}" if prb is not None else None,
         A5=",".join(suspects),

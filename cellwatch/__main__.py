@@ -2,6 +2,7 @@ import argparse
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
@@ -12,7 +13,9 @@ from .ingest import ingest
 DEFAULT_LIMITS = Thresholds()
 
 
-def run(data, path, workers, batch, limits=DEFAULT_LIMITS, expected_rows=None):
+def run(
+    data, path, workers, batch, limits=DEFAULT_LIMITS, expected_rows=None, min_down=2
+):
     if path.suffix not in {".db", ".sqlite", ".sqlite3"}:
         raise ValueError("Choose a SQLite output filename")
     if path.exists():
@@ -41,8 +44,9 @@ def run(data, path, workers, batch, limits=DEFAULT_LIMITS, expected_rows=None):
                     f"Expected {expected_rows} input rows, received {stats['raw']}"
                 )
             print("A1", stats["canonical"], flush=True)
-            answers = analyze(db, stats, limits)
+            answers = analyze(db, stats, limits, min_down)
             stats.update(
+                sleep_limits=asdict(limits),
                 batch=batch,
                 workers=workers,
                 ingest_seconds=round(elapsed, 4),
@@ -71,12 +75,14 @@ def main():
         help="Require this many raw records before publishing",
     )
     parser.add_argument("--batch", type=int, default=2000)
+    parser.add_argument("--min-down", type=int, default=2)
     parser.add_argument("--min-slots", type=int, default=6)
     parser.add_argument("--baseline-gb", type=float, default=1)
     parser.add_argument("--coverage", type=float, default=0.9)
     args = parser.parse_args()
     if not (
-        1 <= args.batch <= 10000
+        1 <= args.min_down <= 576
+        and 1 <= args.batch <= 10000
         and 1 <= args.min_slots <= 288
         and 0 < args.baseline_gb <= 1000000
         and 0 < args.coverage <= 1
@@ -90,6 +96,7 @@ def main():
         args.batch,
         Thresholds(args.min_slots, round(args.baseline_gb * 1e9), args.coverage),
         args.expected_rows,
+        args.min_down,
     )
     result = json.dumps(answers, indent=2)
     destination = (

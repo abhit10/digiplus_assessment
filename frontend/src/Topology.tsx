@@ -18,12 +18,13 @@ const labels: Record<string, string> = {
   vendor: "Vendor",
 };
 type Field = "cluster" | "band" | "vendor" | "state";
-type Props = { initialSlot: number; initialCell: string };
+type Props = { initialSlot: number; initialCell: string; onFocus: (sector: string, index: number) => void };
 
-export function Topology({ initialSlot, initialCell }: Props) {
+export function Topology({ initialSlot, initialCell, onFocus }: Props) {
   const [slot, setSlot] = useState(initialSlot);
   const [loaded, setLoaded] = useState(slot);
   const [cell, setCell] = useState(initialCell);
+  useEffect(() => { onFocus(cell, slot); }, [cell, slot, onFocus]);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Record<Field, string>>({
     cluster: "",

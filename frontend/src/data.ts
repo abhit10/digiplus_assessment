@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 export type Summary = {
   A1: number;
@@ -59,7 +59,28 @@ export type Sample = {
 };
 export type Locate = (cell: string, slot: number) => void;
 
-export function useData<T>(path: string) {
+export type Version = "baseline" | "updated";
+type Totals = { traffic: string; unplanned: number; threshold: number };
+export type Comparison = {
+  baseline: Totals;
+  updated: Totals | null;
+  late: {
+    processed: number;
+    inserted: number;
+    replaced: number;
+    ignored: number;
+    rejected: number;
+    cells: string[];
+    sites: string[];
+  } | null;
+};
+export const Dataset = createContext<Version>("baseline");
+
+export function useData<T>(endpoint: string) {
+  const version = useContext(Dataset);
+  const path = endpoint === "comparison"
+    ? endpoint
+    : endpoint + (endpoint.includes("?") ? "&" : "?") + "version=" + version;
   const [response, setResponse] = useState<{
     path: string;
     value?: T;

@@ -777,3 +777,51 @@ input[type="range"] {
     gap: 1px;
   }
 }
+
+.view-options, .change-values {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.versions {
+  border: 1px solid var(--edge);
+}
+.versions button[aria-pressed=true] {
+  background: #153432;
+  color: var(--accent);
+}
+.changes {
+  margin-bottom: 16px;
+}
+.change-values {
+  justify-content: space-between;
+  margin: 14px 0 10px;
+}
+.change-values span {
+  display: block;
+  margin-top: 5px;
+  font-size: 15px;
+}
+.change-values strong {
+  color: var(--accent);
+}
+.changes summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  width: fit-content;
+}
+.changes p {
+  overflow-wrap: anywhere;
+  margin-bottom: 0;
+}
+@media (max-width: 650px) {
+  .change-values {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .change-values div:first-child {
+    grid-column: span 2;
+  }
+}

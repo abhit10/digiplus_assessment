@@ -17,6 +17,8 @@ from .ingest import SLOTS
 
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE = ROOT / "outputs/baseline.db"
+UPDATED = ROOT / "outputs/change.db"
+Version = Literal["baseline", "updated"]
 UI = ROOT / "frontend/dist"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -45,11 +47,10 @@ async def invalid(request, exc):
 
 
 @contextmanager
-def connect():
+def connect(version: Version = "baseline"):
+    path = UPDATED if version == "updated" else DATABASE
     try:
-        db = sqlite3.connect(
-            DATABASE.resolve().as_uri() + "?mode=ro", uri=True, timeout=2
-        )
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
@@ -137,8 +138,8 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=300000)]
 
 
-def report():
-    with connect() as db:
+def report(version: Version = "baseline"):
+    with connect(version) as db:
         row = db.execute("SELECT summary,diagnostics FROM report LIMIT 1").fetchone()
         if row is None:
             raise HTTPException(503, "Incomplete run")
@@ -146,28 +147,74 @@ def report():
 
 
 @app.get("/api/ready")
-def ready() -> dict[str, bool]:
-    report()
+def ready(version: Version = "baseline") -> dict[str, bool]:
+    report(version)
     return {"ready": True}
 
 
 @app.get("/api/summary")
-def summary() -> Summary:
-    return Summary(**report()[0])
+def summary(version: Version = "baseline") -> Summary:
+    return Summary(**report(version)[0])
 
 
 @app.get("/api/diagnostics")
-def diagnostics() -> dict:
-    return report()[1]
+def diagnostics(version: Version = "baseline") -> dict:
+    return report(version)[1]
+
+
+class Totals(BaseModel):
+    traffic: str
+    unplanned: int
+    threshold: int
+
+
+class LateStats(BaseModel):
+    processed: int
+    inserted: int
+    replaced: int
+    ignored: int
+    rejected: int
+    cells: list[str]
+    sites: list[str]
+
+
+class Comparison(BaseModel):
+    baseline: Totals
+    updated: Totals | None = None
+    late: LateStats | None = None
+
+
+def totals(summary, stats):
+    return Totals(
+        traffic=summary["A2"],
+        unplanned=summary["A3"],
+        threshold=stats.get("min_down", 2),
+    )
+
+
+@app.get("/api/comparison")
+def comparison() -> Comparison:
+    baseline = totals(*report())
+    if not UPDATED.is_file():
+        return Comparison(baseline=baseline)
+    summary, stats = report("updated")
+    if "late" not in stats:
+        return Comparison(baseline=baseline)
+    return Comparison(
+        baseline=baseline,
+        updated=totals(summary, stats),
+        late=LateStats(**stats["late"]),
+    )
 
 
 @app.get("/api/incidents")
 def incidents(
+    version: Version = "baseline",
     limit: Limit = 100,
     offset: Offset = 0,
     kind: Literal["all", "planned", "unplanned"] = "all",
 ) -> list[Incident]:
-    with connect() as db:
+    with connect(version) as db:
         rows = db.execute(
             """
           SELECT i.*,w.activity,w.start AS window_start,w.end AS window_end
@@ -180,8 +227,10 @@ def incidents(
 
 
 @app.get("/api/suspects")
-def suspects(limit: Limit = 100, offset: Offset = 0) -> list[Suspect]:
-    with connect() as db:
+def suspects(
+    limit: Limit = 100, offset: Offset = 0, version: Version = "baseline"
+) -> list[Suspect]:
+    with connect(version) as db:
         return [
             Suspect(**row)
             for row in db.execute(
@@ -192,8 +241,8 @@ def suspects(limit: Limit = 100, offset: Offset = 0) -> list[Suspect]:
 
 
 @app.get("/api/snapshot")
-def snapshot(slot: Slot) -> list[Sector]:
-    with connect() as db:
+def snapshot(slot: Slot, version: Version = "baseline") -> list[Sector]:
+    with connect(version) as db:
         rows = db.execute(
             """
            SELECT c.*,r.avail,r.volume,r.prb,r.rrc,r.calls,r.gap,r.reset,
@@ -229,11 +278,12 @@ def bounds(start, end):
 @app.get("/api/cells/{cell}")
 def details(
     cell: Annotated[str, Route(pattern=r"^[A-Z0-9]{1,16}-[1-9][0-9]?$")],
+    version: Version = "baseline",
     start: Slot = 0,
     end: Annotated[int, Query(gt=0, le=SLOTS)] = SLOTS,
 ) -> list[Point]:
     bounds(start, end)
-    with connect() as db:
+    with connect(version) as db:
         if not db.execute("SELECT 1 FROM cells WHERE cell=?", (cell,)).fetchone():
             raise HTTPException(404, "Unknown cell")
         return [
@@ -249,10 +299,12 @@ def details(
 
 @app.get("/api/traffic")
 def traffic(
-    start: Slot = 0, end: Annotated[int, Query(gt=0, le=SLOTS)] = SLOTS
+    version: Version = "baseline",
+    start: Slot = 0,
+    end: Annotated[int, Query(gt=0, le=SLOTS)] = SLOTS,
 ) -> list[Traffic]:
     bounds(start, end)
-    with connect() as db:
+    with connect(version) as db:
         return [
             Traffic(**row)
             for row in db.execute(

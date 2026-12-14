@@ -1,10 +1,14 @@
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { Changes, VersionPicker } from "./Comparison";
 import { Chart } from "./Chart";
 import { Topology } from "./Topology";
 import { Sleep } from "./Sleep";
 import { Incidents } from "./Incidents";
 import {
+  Dataset,
+  type Comparison,
+  type Version,
   useData,
   fmt,
   duration,
@@ -41,8 +45,32 @@ function Icon({ path }: { path: string }) {
 }
 
 function App() {
+  const { value, error } = useData<Comparison>("comparison");
+  const [selection, select] = useState<Version>();
+  if (error) {
+    return <main className="wrap"><p role="alert">{error} <button onClick={() => location.reload()}>Retry</button></p></main>;
+  }
+  if (!value) return <main className="wrap"><p role="status">Loading datasets...</p></main>;
+  const version = selection ?? (value.updated ? "updated" : "baseline");
+  return (
+    <Dataset.Provider value={version}>
+      <Dashboard comparison={value} version={version} select={select} />
+    </Dataset.Provider>
+  );
+}
+
+function Dashboard({
+  comparison, version, select,
+}: {
+  comparison: Comparison;
+  version: Version;
+  select: (v: Version) => void;
+}) {
   const [page, change] = useState(0);
   const [focus, setFocus] = useState({ initialCell: "", initialSlot: 360 });
+  const rememberFocus = useCallback((initialCell: string, initialSlot: number) => {
+    setFocus({ initialCell, initialSlot });
+  }, []);
   const [suspect, choose] = useState(0);
   function go(n: number) {
     change(n);
@@ -127,10 +155,14 @@ function App() {
               }
             </h1>
           </div>
-          <span className="period">
+          <div className="view-options">
+            <VersionPicker comparison={comparison} version={version}
+              select={(next) => { choose(0); select(next); }} />
+            <span className="period">
             <Icon path="M4 5h16v16H4z M8 3v5 M16 3v5 M4 11h16" />
             07 – 08 Dec 2026 <small>UTC</small>
-          </span>
+            </span>
+          </div>
         </div>
         {error ? (
           <section className="panel" role="alert">
@@ -139,13 +171,17 @@ function App() {
         ) : !a || !d || !events.value || !list || !series.value ? (
           <p role="status">Loading network readings…</p>
         ) : page === 1 ? (
-          <Topology {...focus} />
+          <Topology {...focus} onFocus={rememberFocus} />
         ) : page === 2 ? (
           <Sleep list={list} initial={suspect} locate={locate} />
         ) : page === 3 ? (
-          <Diagnostics stats={d} />
+          <>
+            <Changes comparison={comparison} />
+            <Diagnostics stats={d} />
+          </>
         ) : (
           <>
+            <Changes comparison={comparison} />
             <div className="metrics">
               {[
                 [
@@ -272,7 +308,7 @@ function Diagnostics({ stats: d }: { stats: Stats }) {
     ],
     ["Analysis", "windows", "runs", "incidents", "planned", "bytes"],
     [
-      "Execution",
+      "Original ingestion",
       "workers",
       "processes",
       "batch",

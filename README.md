@@ -8,12 +8,13 @@ CellWatch replays a 48-hour mobile network feed, measures downlink traffic and i
 
 Use Python 3.14 and Node 22.20 or later in the 22.x line. The Python code uses `itertools.batched` (Python 3.12+). Run commands from the repository root in PowerShell. Install dependencies from trusted registries. The feed is private and must be supplied separately.
 
-Place the three unchanged files `cells.csv`, `maintenance.csv` and `kpi_5min.csv` directly inside `data/`. The commands below target the supplied feed. The expected count is the raw input size including duplicates.
+Place the four unchanged files `cells.csv`, `maintenance.csv`, `kpi_5min.csv` and `kpi_late.csv` directly inside `data/`. These commands start from scratch. If the baseline already exists, skip directly to [the incremental update](#apply-to-an-existing-baseline). The expected count is the raw input size including duplicates.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m cellwatch --data data --workers 4 --batch 2000 --expected-rows 278572
+.\.venv\Scripts\python.exe -m cellwatch.change --min-down 3
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
 .\.venv\Scripts\python.exe -m uvicorn cellwatch.api:app --host 127.0.0.1 --port 8000
@@ -23,9 +24,9 @@ Open [CellWatch](http://127.0.0.1:8000/). Stop with Ctrl+C. The service mounts t
 
 On macOS or Linux use `python3 -m venv .venv`, then `.venv/bin/python` and `npm` in place of the Windows executables. For frontend development run `npm --prefix frontend run dev` alongside the API. Vite forwards `/api` to port 8000. No API keys, login or hosted services are needed.
 
-For a different local run use `python -m cellwatch --data data --db outputs/experiment.db --workers 1`. This writes `outputs/experiment.answers.json` alongside the experiment database. The dashboard continues to use the baseline. Supply a matching `--expected-rows` if the raw count is known. Without this flag a well-formed file ending early cannot be distinguished from missing telemetry.
+For a different local run use `python -m cellwatch --data data --db outputs/experiment.db --workers 1`. This writes `outputs/experiment.answers.json` alongside the experiment database. The dashboard only reads the two published databases. Supply a matching `--expected-rows` if the raw count is known. Without this flag a well-formed file ending early cannot be distinguished from missing telemetry.
 
-## Baseline results
+## Assessment results
 
 | Question | Result |
 | --- | --- |
@@ -34,10 +35,52 @@ For a different local run use `python -m cellwatch --data data --db outputs/expe
 | A3 · Unplanned merged site incidents | 19 |
 | A4 · Mean PRB, percent | 42.11 |
 | A5 · Sleeping-cell suspects | MH1255-1,MH2538-2,MH2622-3,MH5584-3,MH5983-2 |
-| A6 · Traffic after change | Pending change request |
-| A7 · Incidents after change | Pending change request |
+| A6 · Traffic after change | 65153.98 |
+| A7 · Incidents after change | 17 |
 
 The results above are a record of the run. No answers or candidate IDs are inputs to the pipeline. `python -m cellwatch.verify` independently rereads the KPI CSV into temporary disk-backed SQLite storage. It uses SQL ranking, lag, contiguous groups and a running maximum to check all five outputs and the exact byte total. It reuses the imported inventory and UTC maintenance windows. Separate tests cover timestamp conversion.
+
+## Official change request
+
+A collector buffered readings for more than two hours and later delivered `kpi_late.csv`. Apply the highest-sequence rule to fill gaps and correct existing readings. Change the minimum incident from two consecutive down intervals to three. Both changes apply to A6 and A7.
+
+### Apply to an existing baseline
+
+Place `kpi_late.csv` inside `data/`. With the baseline database already present, these are the only pipeline commands needed in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m cellwatch.change --min-down 3
+.\.venv\Scripts\python.exe -m cellwatch.verify_change
+```
+
+The first command publishes `outputs/change.db` and `outputs/change.answers.json`. The second checks the result independently. Neither command opens `kpi_5min.csv`. Leave `outputs/baseline.db` and `answers.json` in place. If the application was already running with the previous code, rebuild the frontend and restart Uvicorn. A data-only update needs a page refresh.
+
+| Measure | Baseline | Updated | Change |
+| --- | ---: | ---: | ---: |
+| Canonical readings | 273221 | 273290 | +69 |
+| Unexplained missing intervals | 2002 | 1933 | −69 |
+| Downlink bytes | 65151755709549 | 65153975195921 | +2219486372 |
+| Downlink GB | 65151.76 | 65153.98 | +2.22 |
+| Minimum consecutive down readings | 2 | 3 | +1 |
+| Minimum outage minutes | 10 | 15 | +5 |
+| Merged incidents | 24 | 22 | −2 |
+| Planned | 5 | 5 | 0 |
+| Unplanned | 19 | 17 | −2 |
+
+Of **92 late rows**, 69 filled gaps, 23 replaced older versions, 0 were ignored and 0 were rejected. The 29 affected cells belong to 15 sites. Expand **Affected inventory** on Overview or Pipeline for their identifiers. The five sleeping-cell suspects stayed the same. Three short site incidents at MH4203, MH5532 and MH7792 dropped out. The additional qualifying incident at MH5997 spans 03:35–04:10 UTC on 8 December.
+
+### Incremental design and verification
+
+1. The updater opens the baseline read-only and uses SQLite backup to seed a temporary database. The disk snapshot isolates the update and preserves A1–A5. This is a full database copy with incremental row changes. It requires enough disk for a staging copy alongside the two published versions.
+2. The existing CSV reader, validator and vendor normalization process the late file in batches of at most 256 rows. There is no event-age cutoff. A lookup by cell and slot distinguishes insertions from replacements. Only a strictly higher sequence may replace a winner. Lower and equal sequences are ignored. Invalid data rows are counted by reason. Structural failures abort publication.
+3. In a single transaction the updater recalculates every observed delta, reset and gap for each affected cell in time order, including the new first observation and all successors. Other cells retain their existing deltas. Integer byte totals are summed across the whole updated inventory. The final conversion uses 1 GB = 1,000,000,000 bytes.
+4. All cells are rescanned for outage runs using the configured threshold. Gaps and nonzero availability break runs. Strict same-site overlap, transitive merging, and full containment in one UTC maintenance window are unchanged. The sleep detector also runs against the updated histories. The default threshold is two in the original CLI and three in the change CLI. Both accept `--min-down`.
+5. The committed copy replaces the published change database atomically. Repeating the command starts from the same immutable baseline and reproduces the same winners, totals and first-pass counts. The CLI handles one complete late delivery. A different delivery supplied alone starts a new comparison against the baseline.
+6. The SQL verifier independently unions the baseline readings with the buffered CSV, ranks competing versions and recomputes all deltas with `lag`. It compares all 273290 winners on the result-bearing fields and checks the exact bounds, sites and planned flags of all 22 merged incidents. The verified figures appear above. Reapplying the real late file produced an identical answer file and ordered content hash. An access guard on the replay would have failed on any attempt to open the original KPI CSV.
+
+The console selects **Updated** when both versions exist. Switch to **Baseline** to inspect the original results. The API accepts only `version=baseline` or `version=updated` and defaults to baseline. The comparison endpoint returns both sets of totals. The selected version controls all event lists, traffic charts, map snapshots, sector details and sleeping evidence. Execution timings on Pipeline refer to the original ingestion.
+
+## Baseline analysis
 
 ### What changed after checking the dictionary
 
@@ -98,7 +141,7 @@ Tests ran on an Intel Core i7-13620H with 16 logical CPUs and 16 GB RAM running 
 | 1 | 5.3047 | 52514 | 4.3809 | 0.2269 | 7.9558 | 35015 |
 | 4 | 7.2412 | 38470 | 5.7907 | 0.2529 | 11.4755 | 24275 |
 
-Values are column medians of three consecutive paired runs of the final code. Ingestion rates for the three pairs were 52514/52627, 60312/26747 and 42647/38470 rows/s. An earlier set of three pairs before simplifying the run detector had medians of 55844 and 47556 rows/s respectively. The monotonic timer includes setup, CSV reads, worker startup, validation, process communication and committed upserts. The end-to-end timer also includes analysis, indices, report persistence and publication. Hashing and UI startup are excluded.
+Values are column medians of three consecutive paired runs of the baseline code before the late delivery. Ingestion rates for the three pairs were 52514/52627, 60312/26747 and 42647/38470 rows/s. An earlier set of three pairs before simplifying the run detector had medians of 55844 and 47556 rows/s respectively. The monotonic timer includes setup, CSV reads, worker startup, validation, process communication and committed upserts. The end-to-end timer also includes analysis, indices, report persistence and publication. Hashing and UI startup are excluded.
 
 Four workers achieved **0.73× ingestion speed** and **0.69× end-to-end speed**. The parent spent about four fifths of ingestion time writing and committing SQLite batches. It spent little time waiting for completed futures. Adding parsers cannot parallelize those writes, and process startup, serialization and disk variability matter at this scale. The tests run one worker first and do not control the OS disk cache.
 
@@ -109,6 +152,8 @@ The deterministic SHA-256 over ordered inventory, windows, readings, conflicts, 
 ```text
 2f6b74411ced02bc9ede0a1ac371815eb0e63bd5b7d16b8138810a5adf2dd5c5
 ```
+
+These timings and the hash describe the original baseline run. The change also narrowed the duplicate audit trigger to sequence updates. The old trigger logged derived-field updates as extra conflict records after the ingestion report had already counted ties. The updater removes those extra entries only on the copy. New baseline builds therefore have a different conflict-table hash, with no change to A1–A5. For parity, compare the two worker hashes from the same code version.
 
 ## Verification and troubleshooting
 
@@ -124,7 +169,7 @@ python -m cellwatch.sensitivity
 python -m cellwatch.benchmark
 ```
 
-The verification and sensitivity commands need the baseline run. The benchmark takes the original feed and writes only under `outputs/`. The React test builds the app with strict TypeScript, then exercises the compiled bundle in jsdom. The Python tests cover ingestion, failure recovery, incident and sleep logic, parity, API boundaries and security. The local run passed 25 synthetic Python tests, a full-feed integration test and the React smoke test. After publishing the baseline, run the full suite in PowerShell with `$env:CELLWATCH_FULL_TEST="1"` followed by `python -m pytest -q`. This checks all 576 API snapshots against the traffic series and incident and sleeping classifications. A second DOM run using captured API responses also passed. Direct browser access to localhost timed out in the build environment. Visual review is outstanding.
+The baseline verification and sensitivity commands need the baseline run. The full original CSV is only needed for baseline ingestion, the original verifier and benchmarks. The benchmark takes the original feed and writes only under `outputs/`. The React test builds the app with strict TypeScript, then exercises the compiled bundle in jsdom. The Python tests cover ingestion, failure recovery, incident and sleep logic, parity, API boundaries and security. All 40 Python cases passed, including 13 new regressions and two full-feed snapshot checks. The regressions cover missing slots, strict sequence precedence, first and successor corrections, resets, validation, idempotent replay, transaction rollback, global thresholds, splits, joins, transitive merging, maintenance boundaries and version isolation. The React smoke test also passed. After publishing both versions, run the full suite in PowerShell with `$env:CELLWATCH_FULL_TEST="1"` followed by `python -m pytest -q`. This checks all 576 API snapshots for each dataset against the traffic series and incident and sleeping classifications. A second DOM run using captured API responses also passed. Direct browser access to localhost timed out in the build environment. Visual review is outstanding.
 
 - **503 on readiness** — verify `outputs/baseline.db` exists and that ingestion completed. A failed import keeps the last good database. Check the terminal before using earlier results.
 - **404 on the home page** — build the frontend, then restart Uvicorn. Check [readiness](http://127.0.0.1:8000/api/ready).

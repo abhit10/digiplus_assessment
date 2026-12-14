@@ -20,6 +20,7 @@ HEADERS = {
     "maintenance": "ticket,site_id,activity,start_ist,end_ist",
     "kpi_5min": "ingest_seq,ts,cell_id,dl_bytes_total,prb_util,rrc_conn,drop_calls,call_attempts,avail_sec",
 }
+HEADERS["kpi_late"] = HEADERS["kpi_5min"]
 SCHEMA = """
 CREATE TABLE cells(cell TEXT PRIMARY KEY,site TEXT,cluster TEXT,vendor TEXT,
                    band INTEGER,retired INTEGER);
@@ -28,7 +29,7 @@ CREATE TABLE readings(cell TEXT,slot INTEGER,seq INTEGER,pos INTEGER,total INTEG
  raw REAL,prb REAL,rrc INTEGER,drops INTEGER,calls INTEGER,avail INTEGER,
  volume INTEGER,reset INTEGER,gap INTEGER,PRIMARY KEY(cell,slot)) WITHOUT ROWID;
 CREATE TABLE conflicts(cell TEXT,slot INTEGER,seq INTEGER,pos INTEGER,changed INTEGER);
-CREATE TRIGGER ties BEFORE UPDATE ON readings WHEN new.seq=old.seq BEGIN
+CREATE TRIGGER ties BEFORE UPDATE OF seq ON readings WHEN new.seq=old.seq BEGIN
  INSERT INTO conflicts VALUES(new.cell,new.slot,new.seq,new.pos,
  (old.total,old.raw,old.rrc,old.drops,old.calls,old.avail)
  IS NOT (new.total,new.raw,new.rrc,new.drops,new.calls,new.avail));
